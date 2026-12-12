@@ -68,7 +68,7 @@ class AfrinaDatabaseMigrationTest {
         )
         helper.writableDatabase.close()
 
-        // Open with Room v6 and migrations 1->2, 2->3, 3->4, 4->5, and 5->6
+        // Open with Room v7 and migrations 1->2 through 6->7
         val roomDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
             .addMigrations(
                 AfrinaDatabase.MIGRATION_1_2,
@@ -76,6 +76,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_3_4,
                 AfrinaDatabase.MIGRATION_4_5,
                 AfrinaDatabase.MIGRATION_5_6,
+                AfrinaDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -135,7 +136,7 @@ class AfrinaDatabaseMigrationTest {
             assertTrue(roomDb.paidInferenceApprovalDao().getById(proposalId)!!.isExecuted)
             assertEquals(1, roomDb.aiUsageLedgerDao().observeAll().first().size)
 
-            // 4. Verify complete v1 -> v6 migration chain created all v3, v4, v5 & v6 tables
+            // 4. Verify complete v1 -> v7 migration chain created all tables
             assertTrue(roomDb.personaIdentityDao().getForTenant("master").isEmpty())
             assertTrue(roomDb.identityMediaAssetDao().getForTenant("master").isEmpty())
             assertTrue(roomDb.customerOnboardingDao().getAll().isEmpty())
@@ -143,6 +144,8 @@ class AfrinaDatabaseMigrationTest {
             assertTrue(roomDb.videoCompositionJobDao().observeAll().first().isEmpty())
             assertTrue(roomDb.imageGenerationJobDao().observeAll().first().isEmpty())
             assertTrue(roomDb.cloudVideoGenerationJobDao().observeAll().first().isEmpty())
+            assertTrue(roomDb.strategicPolicyMemoryDao().observeAll().first().isEmpty())
+            assertTrue(roomDb.providerNetworkDao().observeAll().first().isEmpty())
         } finally {
             roomDb.close()
             context.deleteDatabase(dbName)
@@ -183,6 +186,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_3_4,
                 AfrinaDatabase.MIGRATION_4_5,
                 AfrinaDatabase.MIGRATION_5_6,
+                AfrinaDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -241,6 +245,7 @@ class AfrinaDatabaseMigrationTest {
                 AfrinaDatabase.MIGRATION_3_4,
                 AfrinaDatabase.MIGRATION_4_5,
                 AfrinaDatabase.MIGRATION_5_6,
+                AfrinaDatabase.MIGRATION_6_7,
             )
             .allowMainThreadQueries()
             .build()
@@ -293,7 +298,11 @@ class AfrinaDatabaseMigrationTest {
         helper.writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
-            .addMigrations(AfrinaDatabase.MIGRATION_4_5, AfrinaDatabase.MIGRATION_5_6)
+            .addMigrations(
+                AfrinaDatabase.MIGRATION_4_5,
+                AfrinaDatabase.MIGRATION_5_6,
+                AfrinaDatabase.MIGRATION_6_7,
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -346,7 +355,10 @@ class AfrinaDatabaseMigrationTest {
         helper.writableDatabase.close()
 
         val roomDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
-            .addMigrations(AfrinaDatabase.MIGRATION_5_6)
+            .addMigrations(
+                AfrinaDatabase.MIGRATION_5_6,
+                AfrinaDatabase.MIGRATION_6_7,
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -355,6 +367,62 @@ class AfrinaDatabaseMigrationTest {
             assertEquals(1, images.size)
             assertEquals("img-keep", images.first().jobId)
             assertTrue(roomDb.cloudVideoGenerationJobDao().observeAll().first().isEmpty())
+        } finally {
+            roomDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun `migration 6 to 7 preserves v6 cloud video jobs and adds strategic architecture tables`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_v6_to_v7_test.db"
+        context.deleteDatabase(dbName)
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(6) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `projects` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `nameFa` TEXT NOT NULL, `slug` TEXT NOT NULL, `description` TEXT NOT NULL, `descriptionFa` TEXT NOT NULL, `stackTagsCsv` TEXT NOT NULL, `healthStatus` TEXT NOT NULL, `repoFullName` TEXT NOT NULL, `defaultBranch` TEXT NOT NULL, `lastCommitSha` TEXT NOT NULL, `lastBuildStatus` TEXT NOT NULL, `activeEnvironment` TEXT NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `dev_tasks` (`id` TEXT NOT NULL, `projectId` TEXT NOT NULL, `title` TEXT NOT NULL, `titleFa` TEXT NOT NULL, `priority` TEXT NOT NULL, `status` TEXT NOT NULL, `assignedAgent` TEXT, `requiresApproval` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `approval_requests` (`id` TEXT NOT NULL, `projectId` TEXT NOT NULL, `agentRole` TEXT NOT NULL, `actionTitleEn` TEXT NOT NULL, `actionTitleFa` TEXT NOT NULL, `commandPreview` TEXT NOT NULL, `riskLevel` TEXT NOT NULL, `status` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `agent_activities` (`id` TEXT NOT NULL, `projectId` TEXT NOT NULL, `agentRole` TEXT NOT NULL, `summaryEn` TEXT NOT NULL, `summaryFa` TEXT NOT NULL, `toolInvoked` TEXT NOT NULL, `state` TEXT NOT NULL, `timestampLabel` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `notifications` (`id` TEXT NOT NULL, `titleEn` TEXT NOT NULL, `titleFa` TEXT NOT NULL, `bodyEn` TEXT NOT NULL, `bodyFa` TEXT NOT NULL, `severity` TEXT NOT NULL, `isRead` INTEGER NOT NULL, `timestampLabel` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `audit_logs` (`id` TEXT NOT NULL, `actor` TEXT NOT NULL, `action` TEXT NOT NULL, `target` TEXT NOT NULL, `outcome` TEXT NOT NULL, `timestampEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `ai_usage_ledger` (`id` TEXT NOT NULL, `persona` TEXT NOT NULL, `providerId` TEXT NOT NULL, `modelId` TEXT NOT NULL, `taskTitle` TEXT NOT NULL, `usageCategory` TEXT NOT NULL, `dataClassification` TEXT NOT NULL, `routingKind` TEXT NOT NULL, `fallbackTriggered` INTEGER NOT NULL, `fallbackReason` TEXT, `inputTokens` INTEGER NOT NULL, `outputTokens` INTEGER NOT NULL, `estimatedApiCostUsd` REAL NOT NULL, `estimatedInfraCostUsd` REAL NOT NULL, `isSimulated` INTEGER NOT NULL, `timestampEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `paid_inference_approvals` (`id` TEXT NOT NULL, `persona` TEXT NOT NULL, `taskTitle` TEXT NOT NULL, `complexity` TEXT NOT NULL, `requiresCoding` INTEGER NOT NULL, `requiredModalitiesCsv` TEXT NOT NULL, `dataClassification` TEXT NOT NULL, `explicitSensitiveAuthorized` INTEGER NOT NULL, `targetProviderId` TEXT NOT NULL, `targetModelId` TEXT NOT NULL, `estimatedCostUsd` REAL NOT NULL, `reasonEn` TEXT NOT NULL, `reasonFa` TEXT NOT NULL, `status` TEXT NOT NULL, `isExecuted` INTEGER NOT NULL, `isSimulated` INTEGER NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `persona_identities` (`tenantKey` TEXT NOT NULL, `persona` TEXT NOT NULL, `customName` TEXT NOT NULL, `identitySubtitleEn` TEXT NOT NULL, `identitySubtitleFa` TEXT NOT NULL, `roleSummaryEn` TEXT NOT NULL, `roleSummaryFa` TEXT NOT NULL, `responsibilitiesCsv` TEXT NOT NULL, `warmth` REAL NOT NULL, `formality` REAL NOT NULL, `directness` REAL NOT NULL, `empathy` REAL NOT NULL, `technicalDepth` REAL NOT NULL, `communicationStyleEn` TEXT NOT NULL, `communicationStyleFa` TEXT NOT NULL, `vocabularyNotesCsv` TEXT NOT NULL, `knowledgeScopeTagsCsv` TEXT NOT NULL, `behavioralInstructions` TEXT NOT NULL, `voiceProfileName` TEXT NOT NULL, `voiceGender` TEXT NOT NULL, `pitchOffset` REAL NOT NULL, `speakingRate` REAL NOT NULL, `preferredLocaleTag` TEXT NOT NULL, `authorizedVoiceAssetId` TEXT, `avatarProfileId` TEXT NOT NULL, `distinctFaceIdentityId` TEXT, `clothingStyle` TEXT NOT NULL, `appearanceNotes` TEXT NOT NULL, `visualStylePreset` TEXT NOT NULL, `presentationMode` TEXT NOT NULL, `animationIntensity` REAL NOT NULL, `idleMotionEnabled` INTEGER NOT NULL, `authorizedPhotoAssetIdsCsv` TEXT NOT NULL, `authorizedVideoAssetIdsCsv` TEXT NOT NULL, `preferredLanguage` TEXT NOT NULL, `responseLength` TEXT NOT NULL, `proactivityLevel` REAL NOT NULL, `confirmBeforeExternalActions` INTEGER NOT NULL, `securityRoleAnchor` TEXT NOT NULL, `minimumDataClassification` TEXT NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`tenantKey`, `persona`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `persona_identity_revisions` (`id` TEXT NOT NULL, `tenantKey` TEXT NOT NULL, `persona` TEXT NOT NULL, `version` INTEGER NOT NULL, `configurationJson` TEXT NOT NULL, `changeSummary` TEXT NOT NULL, `changedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `identity_media_assets` (`id` TEXT NOT NULL, `ownerTenantKey` TEXT NOT NULL, `kind` TEXT NOT NULL, `privateVaultAlias` TEXT NOT NULL, `mimeType` TEXT NOT NULL, `distinctFaceIdentityId` TEXT, `durationMs` INTEGER, `explicitLikenessOrVoiceAuthorized` INTEGER NOT NULL, `subjectAgeStatus` TEXT NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `digital_twin_profiles` (`tenantKey` TEXT NOT NULL, `gender` TEXT NOT NULL, `likenessAuthorized` INTEGER NOT NULL, `voiceAuthorized` INTEGER NOT NULL, `subjectAgeStatus` TEXT NOT NULL, `authorizedPhotoAssetIdsCsv` TEXT NOT NULL, `authorizedVideoAssetIdsCsv` TEXT NOT NULL, `authorizedVoiceAssetIdsCsv` TEXT NOT NULL, `communicationStyleSummary` TEXT, `approvedVocabularyCsv` TEXT NOT NULL, `approvedKnowledgeMemoryIdsCsv` TEXT NOT NULL, `editablePersonalityJson` TEXT, `behaviorNotes` TEXT, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`tenantKey`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `customer_onboardings` (`customerId` TEXT NOT NULL, `displayName` TEXT NOT NULL, `status` TEXT NOT NULL, `subjectAgeStatus` TEXT NOT NULL, `contentPolicyAccepted` INTEGER NOT NULL, `likenessUseAuthorized` INTEGER NOT NULL, `voiceUseAuthorized` INTEGER NOT NULL, `createdAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`customerId`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `shared_memories` (`id` TEXT NOT NULL, `tenantKey` TEXT NOT NULL, `layer` TEXT NOT NULL, `contentSummary` TEXT NOT NULL, `dataClassification` TEXT NOT NULL, `sourcePersona` TEXT NOT NULL, `sourceKind` TEXT NOT NULL, `sourceReferenceId` TEXT NOT NULL, `lastReviewedByOwner` INTEGER NOT NULL, `recordedAtEpochMs` INTEGER NOT NULL, `confidence` REAL NOT NULL, `reviewStatus` TEXT NOT NULL, `ownerCorrectionNote` TEXT, `projectId` TEXT, `preferenceKey` TEXT, `verifiedExperienceCount` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `video_composition_jobs` (`jobId` TEXT NOT NULL, `title` TEXT NOT NULL, `status` TEXT NOT NULL, `progress` REAL NOT NULL, `stageLabelEn` TEXT NOT NULL, `stageLabelFa` TEXT NOT NULL, `executionMode` TEXT NOT NULL, `engineLabel` TEXT NOT NULL, `orientation` TEXT NOT NULL, `imageCount` INTEGER NOT NULL, `audioAttached` INTEGER NOT NULL, `audioStatus` TEXT NOT NULL, `outputUriString` TEXT, `filePath` TEXT, `fileSizeBytes` INTEGER, `durationMs` INTEGER, `width` INTEGER, `height` INTEGER, `hasVideoTrack` INTEGER, `hasAudioTrack` INTEGER, `videoMimeType` TEXT, `audioMimeType` TEXT, `verifiedAtEpochMs` INTEGER, `errorMessage` TEXT, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`jobId`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `image_generation_jobs` (`jobId` TEXT NOT NULL, `title` TEXT NOT NULL, `prompt` TEXT NOT NULL, `negativePrompt` TEXT NOT NULL, `persona` TEXT NOT NULL, `aspectRatio` TEXT NOT NULL, `resolution` TEXT NOT NULL, `providerId` TEXT NOT NULL, `modelId` TEXT NOT NULL, `status` TEXT NOT NULL, `progress` REAL NOT NULL, `stageLabelEn` TEXT NOT NULL, `stageLabelFa` TEXT NOT NULL, `executionMode` TEXT NOT NULL, `estimatedCostUsd` REAL NOT NULL, `actualChargedCostUsd` REAL, `actualCostAvailableFromProvider` INTEGER NOT NULL, `pricingNoteEn` TEXT NOT NULL, `pricingNoteFa` TEXT NOT NULL, `approvalId` TEXT, `dataClassification` TEXT NOT NULL, `explicitSensitiveAuthorized` INTEGER NOT NULL, `outputUriString` TEXT, `filePath` TEXT, `fileSizeBytes` INTEGER, `width` INTEGER, `height` INTEGER, `mimeType` TEXT, `sha256Hex` TEXT, `verifiedAtEpochMs` INTEGER, `errorMessage` TEXT, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`jobId`))")
+                        db.execSQL("CREATE TABLE IF NOT EXISTS `cloud_video_generation_jobs` (`jobId` TEXT NOT NULL, `idempotencyKey` TEXT NOT NULL, `providerJobId` TEXT, `title` TEXT NOT NULL, `prompt` TEXT NOT NULL, `mode` TEXT NOT NULL, `referenceImageUriString` TEXT, `motionGuidance` TEXT NOT NULL, `styleGuidance` TEXT NOT NULL, `persona` TEXT NOT NULL, `aspectRatio` TEXT NOT NULL, `durationSeconds` INTEGER NOT NULL, `resolution` TEXT NOT NULL, `providerId` TEXT NOT NULL, `modelId` TEXT NOT NULL, `status` TEXT NOT NULL, `awaitingBudgetApproval` INTEGER NOT NULL, `progressFraction` REAL, `progressAvailable` INTEGER NOT NULL, `stageLabelEn` TEXT NOT NULL, `stageLabelFa` TEXT NOT NULL, `executionMode` TEXT NOT NULL, `retryCount` INTEGER NOT NULL, `maxRetries` INTEGER NOT NULL, `estimatedCostUsd` REAL NOT NULL, `actualChargedCostUsd` REAL, `actualCostAvailableFromProvider` INTEGER NOT NULL, `pricingNoteEn` TEXT NOT NULL, `pricingNoteFa` TEXT NOT NULL, `approvalId` TEXT, `dataClassification` TEXT NOT NULL, `explicitSensitiveAuthorized` INTEGER NOT NULL, `outputUriString` TEXT, `filePath` TEXT, `fileSizeBytes` INTEGER, `durationMs` INTEGER, `width` INTEGER, `height` INTEGER, `hasAudioTrack` INTEGER, `videoMimeType` TEXT, `sha256Hex` TEXT, `verifiedAtEpochMs` INTEGER, `errorMessage` TEXT, `createdAtEpochMs` INTEGER NOT NULL, `updatedAtEpochMs` INTEGER NOT NULL, PRIMARY KEY(`jobId`))")
+                        db.execSQL("INSERT INTO `cloud_video_generation_jobs` VALUES ('cloud-vid-keep', 'idem-1', 'prov-job-1', 'Kept Cloud Video', 'Cinematic drone shot', 'TEXT_TO_VIDEO', NULL, 'HIGH', 'CINEMATIC', 'ARCHITECT_STRATEGIST', 'LANDSCAPE_16_9', 5, 'RES_720P', 'google-vertex-veo', 'veo-2.0', 'COMPLETED', 0, 1.0, 1, 'Done', 'انجام شد', 'REAL_PROVIDER_GENERATION', 0, 3, 0.40, NULL, 0, 'Est', 'برآورد', NULL, 'PUBLIC_OR_SYNTHETIC', 0, 'content://cvid', '/tmp/cv.mp4', 4096, 5000, 1280, 720, 1, 'video/avc', 'def', 6000, NULL, 6000, 6000)")
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+        helper.writableDatabase.close()
+
+        val roomDb = Room.databaseBuilder(context, AfrinaDatabase::class.java, dbName)
+            .addMigrations(
+                AfrinaDatabase.MIGRATION_6_7,
+            )
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val cloudVideos = roomDb.cloudVideoGenerationJobDao().observeAll().first()
+            assertEquals(1, cloudVideos.size)
+            assertEquals("cloud-vid-keep", cloudVideos.first().jobId)
+            assertTrue(roomDb.strategicPolicyMemoryDao().observeAll().first().isEmpty())
+            assertTrue(roomDb.providerNetworkDao().observeAll().first().isEmpty())
         } finally {
             roomDb.close()
             context.deleteDatabase(dbName)

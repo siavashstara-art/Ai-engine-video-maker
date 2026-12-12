@@ -52,6 +52,10 @@ class CentralAiProviderRouter(
         adapters.firstOrNull { it.providerId == providerId }?.setSimulatedHealthy(healthy)
     }
 
+    fun setSimulatedRateLimitedUntil(providerId: String, untilEpochMs: Long) {
+        adapters.firstOrNull { it.providerId == providerId }?.setSimulatedRateLimitedUntil(untilEpochMs)
+    }
+
     override suspend fun routeAndExecute(request: TaskRoutingRequest): AiRouteOutcome {
         // 1. Privacy & Data Classification Check
         // OWNER_PRIVATE and DIGITAL_TWIN_SENSITIVE cannot be transmitted to external cloud providers
@@ -81,15 +85,17 @@ class CentralAiProviderRouter(
 
         val attemptedProviders = mutableListOf<String>()
         var fallbackReason: String? = null
+        val nowEpochMs = System.currentTimeMillis()
 
         for ((adapter, model) in orderedFreeCandidates) {
             val status = adapter.quotaStatus()
-            if (!status.isAvailable) {
+            val rateLimited = status.rateLimitedUntilEpochMs > nowEpochMs || adapter.isRateLimited(nowEpochMs)
+            if (!status.isAvailable || rateLimited) {
                 attemptedProviders += adapter.providerId
-                fallbackReason = if (status.remainingFreeRequests <= 0) {
-                    "${adapter.displayName} simulated quota exhausted"
-                } else {
-                    "${adapter.displayName} unavailable"
+                fallbackReason = when {
+                    rateLimited -> "${adapter.displayName} rate-limit cooldown active"
+                    status.remainingFreeRequests <= 0 -> "${adapter.displayName} simulated quota exhausted"
+                    else -> "${adapter.displayName} unavailable"
                 }
                 continue
             }
@@ -161,6 +167,20 @@ class CentralAiProviderRouter(
         if (bestPaid != null) {
             val (paidAdapter, paidModel) = bestPaid
             val estimatedUsd = estimateCostUsd(paidModel, inputTokens = 300, outputTokens = 400)
+            val paidOptionComparisons = paidCandidates.map { (optAdapter, optModel) ->
+                val optEstimate = estimateCostUsd(optModel, inputTokens = 300, outputTokens = 400)
+                com.example.afrina.core.model.PaidOptionComparison(
+                    providerId = optAdapter.providerId,
+                    modelId = optModel.modelId,
+                    displayName = optModel.displayName,
+                    estimatedCostUsd = optEstimate,
+                    pricingUnitSummary = "$${optModel.costPer1kInputUsd}/1K in • $${optModel.costPer1kOutputUsd}/1K out (~$${String.format(java.util.Locale.US, "%.4f", optEstimate)} est.)",
+                    technicalAdvantagesEn = "Max complexity ${optModel.maxComplexity.name}, ~${optModel.avgLatencyMs}ms latency, modalities=${optModel.supportedModalities.joinToString("/") { it.name }}",
+                    technicalAdvantagesFa = "پیچیدگی ${optModel.maxComplexity.name}، تاخیر ~${optModel.avgLatencyMs}ms، مدالیتی=${optModel.supportedModalities.joinToString("/") { it.name }}",
+                    billingCommitmentWarningEn = "No automatic trials or subscriptions; single-use owner spend approval required.",
+                    billingCommitmentWarningFa = "بدون فعال‌سازی اشتراک یا دوره آزمایشی خودکار؛ نیازمند تایید یک‌بارمصرف مالک.",
+                )
+            }
 
             val approvalId = request.explicitPaidApprovalId
             if (approvalId != null) {
@@ -229,7 +249,7 @@ class CentralAiProviderRouter(
                 }
             }
 
-            // Enforce OwnerSpendingPolicy: automatic paid calls are blocked unless explicitly permitted
+            // Enforce OwnerSpendingPolicy: automatic paid calls & trials are blocked unless explicitly permitted
             // AND within a positive auto-spend ceiling; Owner Mode defaults to $0.00 and false.
             val autoAllowed = policy.allowAutomaticPaidCalls &&
                 policy.defaultAutoBudgetUsd > 0.0 &&
@@ -277,7 +297,7 @@ class CentralAiProviderRouter(
                 }
             }
 
-            // Default Owner Mode ($0.00 auto budget): pause and request explicit owner approval
+            // Default Owner Mode ($0.00 auto budget): pause, present paid options with price + advantages, and request explicit owner approval
             return AiRouteOutcome.PaidApprovalRequired(
                 proposal = PaidInferenceProposal(
                     id = "paid-${UUID.randomUUID().toString().take(8)}",
@@ -291,11 +311,13 @@ class CentralAiProviderRouter(
                     targetProviderId = paidAdapter.providerId,
                     targetModelId = paidModel.modelId,
                     estimatedCostUsd = estimatedUsd,
-                    reasonEn = "No eligible free or open-weight model available (${fallbackReason ?: "capability/quota requirement"}). Owner Mode auto-budget is $${policy.currentAutoSpendLimitUsd}; explicit approval required.",
-                    reasonFa = "مدل رایگان یا متن‌باز واجد شرایط در دسترس نیست (${fallbackReason ?: "نیازمندی مدل/سهمیه"}). بودجه خودکار مالک ${policy.currentAutoSpendLimitUsd} دلار است؛ تایید صریح لازم است.",
+                    reasonEn = "No eligible free or open-weight model available (${fallbackReason ?: "capability/quota requirement"}). Owner Mode auto-budget is $${policy.currentAutoSpendLimitUsd}; ${paidOptionComparisons.size} paid option(s) prepared for owner decision.",
+                    reasonFa = "مدل رایگان یا متن‌باز واجد شرایط در دسترس نیست (${fallbackReason ?: "نیازمندی مدل/سهمیه"}). بودجه خودکار مالک ${policy.currentAutoSpendLimitUsd} دلار است؛ ${paidOptionComparisons.size} گزینه پولی با قیمت و مزایا آماده تصمیم مالک است.",
                     isSimulated = true,
                     createdAtEpochMs = System.currentTimeMillis(),
-                )
+                    paidOptions = paidOptionComparisons,
+                ),
+                paidOptions = paidOptionComparisons,
             )
         }
 

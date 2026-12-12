@@ -1,13 +1,14 @@
 # Database Design & Phased Development Roadmap
 
 ## 1. Database Design
-### Local Mobile Database (Room — Implemented in Phase 0)
-- `projects`: Workspace catalog, repo coordinates, stack tags, health & build status.
-- `dev_tasks`: Project-linked tasks with priority, status (`OPEN`, `IN_PROGRESS`, `REVIEW`, `DONE`), and assigned agent.
-- `approval_requests`: Sensitive agent tool proposals awaiting founder sign-off.
-- `agent_activities`: Timeline of simulated/remote agent runs.
-- `notifications`: System alerts and approval reminders.
-- `audit_logs`: Append-style security and mutation audit records.
+### Local Mobile Database (Room — Implemented through v7)
+- `projects`, `dev_tasks`, `approval_requests`, `agent_activities`, `notifications`, `audit_logs` (v1 baseline).
+- `ai_usage_ledger`, `paid_inference_approvals` (v2 spend & routing governance).
+- `persona_identities`, `persona_identity_revisions`, `identity_media_assets`, `digital_twin_profiles`, `customer_onboardings`, `shared_memories` (v3 persona & twin governance).
+- `video_composition_jobs` (v4 local MediaCodec/MediaMuxer MP4 engine).
+- `image_generation_jobs` (v5 Firebase AI Logic image engine).
+- `cloud_video_generation_jobs` (v6 Vertex AI Veo async cloud video engine).
+- `strategic_policy_memory`, `provider_network_entries`, `external_dependency_roadmaps`, `engineering_candidates`, `intervention_findings` (v7 permanent strategic memory, 4–5 provider pool, independence roadmap, engineering rollback governance, and smart intervention engine).
 
 ### Cloud PostgreSQL Schema (Planned Phase 1)
 Mirrors the local Room entities with `workspace_id`, `actor_user_id`, `created_at`, `updated_at`, plus `git_connections`, `ci_runs`, `deployments`, and `ai_usage_ledger` (token & cost tracking per provider).

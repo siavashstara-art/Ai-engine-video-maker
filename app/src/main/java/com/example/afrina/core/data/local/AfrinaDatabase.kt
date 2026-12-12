@@ -26,8 +26,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VideoCompositionJobEntity::class,
         ImageGenerationJobEntity::class,
         CloudVideoGenerationJobEntity::class,
+        StrategicPolicyMemoryEntity::class,
+        ProviderNetworkEntryEntity::class,
+        ExternalDependencyRoadmapEntity::class,
+        EngineeringCandidateEntity::class,
+        InterventionFindingEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class AfrinaDatabase : RoomDatabase() {
@@ -47,6 +52,11 @@ abstract class AfrinaDatabase : RoomDatabase() {
     abstract fun videoCompositionJobDao(): VideoCompositionJobDao
     abstract fun imageGenerationJobDao(): ImageGenerationJobDao
     abstract fun cloudVideoGenerationJobDao(): CloudVideoGenerationJobDao
+    abstract fun strategicPolicyMemoryDao(): StrategicPolicyMemoryDao
+    abstract fun providerNetworkDao(): ProviderNetworkDao
+    abstract fun externalDependencyRoadmapDao(): ExternalDependencyRoadmapDao
+    abstract fun engineeringCandidateDao(): EngineeringCandidateDao
+    abstract fun interventionFindingDao(): InterventionFindingDao
 
     companion object {
         val MIGRATION_1_2: Migration = object : Migration(1, 2) {
@@ -386,13 +396,155 @@ abstract class AfrinaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `strategic_policy_memory` (
+                        `policyKey` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `version` INTEGER NOT NULL,
+                        `titleEn` TEXT NOT NULL,
+                        `titleFa` TEXT NOT NULL,
+                        `summaryEn` TEXT NOT NULL,
+                        `summaryFa` TEXT NOT NULL,
+                        `invariantRule` TEXT NOT NULL,
+                        `lockedImmutable` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`policyKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `provider_network_entries` (
+                        `entryId` TEXT NOT NULL,
+                        `capability` TEXT NOT NULL,
+                        `providerId` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `tier` TEXT NOT NULL,
+                        `ownershipKind` TEXT NOT NULL,
+                        `priorityRank` INTEGER NOT NULL,
+                        `rpmLimit` INTEGER NOT NULL,
+                        `rpdLimit` INTEGER NOT NULL,
+                        `remainingDailyQuota` INTEGER NOT NULL,
+                        `rateLimitedUntilEpochMs` INTEGER NOT NULL,
+                        `healthy` INTEGER NOT NULL,
+                        `isSimulated` INTEGER NOT NULL,
+                        `allowsCommercialUse` INTEGER NOT NULL,
+                        `trainsOnInput` INTEGER NOT NULL,
+                        `requiresOwnerApprovalForCost` INTEGER NOT NULL,
+                        `noMultiAccountBypass` INTEGER NOT NULL,
+                        `estimatedCostPerUnitUsd` REAL NOT NULL,
+                        `pricingUnitLabel` TEXT NOT NULL,
+                        `technicalAdvantagesEn` TEXT NOT NULL,
+                        `technicalAdvantagesFa` TEXT NOT NULL,
+                        `limitationsNoteEn` TEXT NOT NULL,
+                        `limitationsNoteFa` TEXT NOT NULL,
+                        `licenseAndTermsSummary` TEXT NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`entryId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `external_dependency_roadmaps` (
+                        `dependencyId` TEXT NOT NULL,
+                        `capability` TEXT NOT NULL,
+                        `currentProviderName` TEXT NOT NULL,
+                        `currentProviderTier` TEXT NOT NULL,
+                        `freeQuotaSummary` TEXT NOT NULL,
+                        `limitationsSummary` TEXT NOT NULL,
+                        `actualOperatingCostUsd` REAL NOT NULL,
+                        `costPerUnitNote` TEXT NOT NULL,
+                        `technicalDependencyDescription` TEXT NOT NULL,
+                        `internalReplacementOption` TEXT NOT NULL,
+                        `candidateInternalEngineId` TEXT NOT NULL,
+                        `requiredHardware` TEXT NOT NULL,
+                        `requiredSoftware` TEXT NOT NULL,
+                        `requiredExpertise` TEXT NOT NULL,
+                        `independenceStatus` TEXT NOT NULL,
+                        `targetQualityScore` REAL NOT NULL,
+                        `currentQualityScore` REAL NOT NULL,
+                        `targetReliabilityPct` REAL NOT NULL,
+                        `currentReliabilityPct` REAL NOT NULL,
+                        `targetLatencyMs` INTEGER NOT NULL,
+                        `currentLatencyMs` INTEGER NOT NULL,
+                        `targetCostPerUnitUsd` REAL NOT NULL,
+                        `currentCostPerUnitUsd` REAL NOT NULL,
+                        `milestoneSummary` TEXT NOT NULL,
+                        `ownerApprovedReplacement` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`dependencyId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `engineering_candidates` (
+                        `candidateId` TEXT NOT NULL,
+                        `titleEn` TEXT NOT NULL,
+                        `titleFa` TEXT NOT NULL,
+                        `summaryEn` TEXT NOT NULL,
+                        `summaryFa` TEXT NOT NULL,
+                        `targetModule` TEXT NOT NULL,
+                        `isolatedBranchName` TEXT NOT NULL,
+                        `isolatedWorkspacePath` TEXT NOT NULL,
+                        `baselineVersionTag` TEXT NOT NULL,
+                        `rollbackSnapshotId` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `testsExecutedCount` INTEGER NOT NULL,
+                        `testsPassedCount` INTEGER NOT NULL,
+                        `testsVerified` INTEGER NOT NULL,
+                        `ownerApprovedActivation` INTEGER NOT NULL,
+                        `activationBlockedReason` TEXT,
+                        `createdAtEpochMs` INTEGER NOT NULL,
+                        `updatedAtEpochMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`candidateId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `intervention_findings` (
+                        `findingId` TEXT NOT NULL,
+                        `fingerprintKey` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `severity` TEXT NOT NULL,
+                        `titleEn` TEXT NOT NULL,
+                        `titleFa` TEXT NOT NULL,
+                        `detailEn` TEXT NOT NULL,
+                        `detailFa` TEXT NOT NULL,
+                        `occurrenceCount` INTEGER NOT NULL,
+                        `escalatedToOwner` INTEGER NOT NULL,
+                        `notificationEmitted` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `resolutionNote` TEXT,
+                        `firstSeenEpochMs` INTEGER NOT NULL,
+                        `lastSeenEpochMs` INTEGER NOT NULL,
+                        `lastNotifiedEpochMs` INTEGER,
+                        PRIMARY KEY(`findingId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun build(context: Context, databaseName: String = "afrina_phase0.db"): AfrinaDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 AfrinaDatabase::class.java,
                 databaseName,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                    MIGRATION_6_7,
+                )
                 .build()
     }
 }

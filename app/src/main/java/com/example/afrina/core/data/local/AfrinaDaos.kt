@@ -311,4 +311,86 @@ interface CloudVideoGenerationJobDao {
     suspend fun deleteById(jobId: String): Int
 }
 
+@Dao
+interface StrategicPolicyMemoryDao {
+    @Query("SELECT * FROM strategic_policy_memory ORDER BY policyKey ASC")
+    fun observeAll(): Flow<List<StrategicPolicyMemoryEntity>>
 
+    @Query("SELECT COUNT(*) FROM strategic_policy_memory")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<StrategicPolicyMemoryEntity>)
+}
+
+@Dao
+interface ProviderNetworkDao {
+    @Query("SELECT * FROM provider_network_entries ORDER BY capability ASC, priorityRank ASC")
+    fun observeAll(): Flow<List<ProviderNetworkEntryEntity>>
+
+    @Query("SELECT * FROM provider_network_entries WHERE capability = :capability ORDER BY priorityRank ASC")
+    suspend fun getForCapability(capability: String): List<ProviderNetworkEntryEntity>
+
+    @Query("SELECT * FROM provider_network_entries WHERE entryId = :entryId LIMIT 1")
+    suspend fun getById(entryId: String): ProviderNetworkEntryEntity?
+
+    @Query("SELECT COUNT(*) FROM provider_network_entries")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entry: ProviderNetworkEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entries: List<ProviderNetworkEntryEntity>)
+}
+
+@Dao
+interface ExternalDependencyRoadmapDao {
+    @Query("SELECT * FROM external_dependency_roadmaps ORDER BY capability ASC")
+    fun observeAll(): Flow<List<ExternalDependencyRoadmapEntity>>
+
+    @Query("SELECT * FROM external_dependency_roadmaps WHERE dependencyId = :dependencyId LIMIT 1")
+    suspend fun getById(dependencyId: String): ExternalDependencyRoadmapEntity?
+
+    @Query("SELECT COUNT(*) FROM external_dependency_roadmaps")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: ExternalDependencyRoadmapEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<ExternalDependencyRoadmapEntity>)
+}
+
+@Dao
+interface EngineeringCandidateDao {
+    @Query("SELECT * FROM engineering_candidates ORDER BY updatedAtEpochMs DESC")
+    fun observeAll(): Flow<List<EngineeringCandidateEntity>>
+
+    @Query("SELECT * FROM engineering_candidates WHERE candidateId = :candidateId LIMIT 1")
+    suspend fun getById(candidateId: String): EngineeringCandidateEntity?
+
+    @Query("SELECT COUNT(*) FROM engineering_candidates")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: EngineeringCandidateEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<EngineeringCandidateEntity>)
+}
+
+@Dao
+interface InterventionFindingDao {
+    @Query("SELECT * FROM intervention_findings ORDER BY lastSeenEpochMs DESC")
+    fun observeAll(): Flow<List<InterventionFindingEntity>>
+
+    @Query("SELECT * FROM intervention_findings WHERE fingerprintKey = :fingerprintKey AND status != 'RESOLVED' AND status != 'DISMISSED' LIMIT 1")
+    suspend fun findActiveByFingerprint(fingerprintKey: String): InterventionFindingEntity?
+
+    @Query("SELECT * FROM intervention_findings WHERE findingId = :findingId LIMIT 1")
+    suspend fun getById(findingId: String): InterventionFindingEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: InterventionFindingEntity)
+}

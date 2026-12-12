@@ -2,6 +2,7 @@ package com.example.afrina.core.ai
 
 import com.example.afrina.core.model.AiModality
 import com.example.afrina.core.model.AiModelDescriptor
+import com.example.afrina.core.model.ProviderOwnershipKind
 import com.example.afrina.core.model.ProviderQuotaStatus
 import com.example.afrina.core.model.ProviderRetentionPolicy
 import com.example.afrina.core.model.ProviderTier
@@ -35,12 +36,14 @@ interface AiProviderAdapter {
     fun quotaStatus(): ProviderQuotaStatus
     fun setSimulatedQuotaRemaining(remaining: Int)
     fun setSimulatedHealthy(healthy: Boolean)
+    fun setSimulatedRateLimitedUntil(epochMs: Long) {}
+    fun isRateLimited(nowEpochMs: Long = System.currentTimeMillis()): Boolean = false
     suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult
 }
 
 /**
  * Primary eligible free-tier cloud proxy adapter (server-proxied; Phase 0 simulated execution).
- * Respects finite free quotas (never claims unlimited free access).
+ * Respects finite free quotas (never claims unlimited free access or uses multi-account bypasses).
  */
 class FreeTierPrimaryProxyAdapter(
     initialQuota: Int = 25,
@@ -58,6 +61,7 @@ class FreeTierPrimaryProxyAdapter(
 
     private var remainingQuota: Int = initialQuota
     private var healthy: Boolean = true
+    private var rateLimitedUntilEpochMs: Long = 0L
 
     override val models: List<AiModelDescriptor> = listOf(
         AiModelDescriptor(
@@ -88,17 +92,39 @@ class FreeTierPrimaryProxyAdapter(
         ),
     )
 
-    override fun quotaStatus(): ProviderQuotaStatus = ProviderQuotaStatus(
-        providerId = providerId,
-        displayName = displayName,
-        tier = tier,
-        isAvailable = healthy && remainingQuota > 0,
-        remainingFreeRequests = remainingQuota,
-        dailyFreeLimit = dailyLimit,
-        retentionPolicy = retentionPolicy,
-        noteEn = "Server-proxied free quota ($remainingQuota/$dailyLimit remaining). Simulated in Phase 0.",
-        noteFa = "سهمیه رایگان از طریق سرور ($remainingQuota از $dailyLimit باقی‌مانده). شبیه‌سازی در فاز ۰.",
-    )
+    override fun isRateLimited(nowEpochMs: Long): Boolean = rateLimitedUntilEpochMs > nowEpochMs
+
+    override fun setSimulatedRateLimitedUntil(epochMs: Long) {
+        rateLimitedUntilEpochMs = epochMs.coerceAtLeast(0L)
+    }
+
+    override fun quotaStatus(): ProviderQuotaStatus {
+        val rateLimited = isRateLimited()
+        return ProviderQuotaStatus(
+            providerId = providerId,
+            displayName = displayName,
+            tier = tier,
+            isAvailable = healthy && remainingQuota > 0 && !rateLimited,
+            remainingFreeRequests = remainingQuota,
+            dailyFreeLimit = dailyLimit,
+            retentionPolicy = retentionPolicy,
+            noteEn = if (rateLimited) {
+                "Primary free RPM cooldown active ($remainingQuota/$dailyLimit remaining)."
+            } else {
+                "Server-proxied free quota ($remainingQuota/$dailyLimit remaining). Simulated in Phase 0."
+            },
+            noteFa = if (rateLimited) {
+                "سهمیه نرخ لحظه‌ای (RPM) در دوره انتظار است ($remainingQuota از $dailyLimit)."
+            } else {
+                "سهمیه رایگان از طریق سرور ($remainingQuota از $dailyLimit باقی‌مانده). شبیه‌سازی در فاز ۰."
+            },
+            ownershipKind = ProviderOwnershipKind.EXTERNAL_FREE_SUPPLEMENTARY,
+            rpmLimit = 15,
+            rpdLimit = dailyLimit,
+            rateLimitedUntilEpochMs = rateLimitedUntilEpochMs,
+            noMultiAccountBypass = true,
+        )
+    }
 
     override fun setSimulatedQuotaRemaining(remaining: Int) {
         remainingQuota = remaining.coerceAtLeast(0)
@@ -110,6 +136,7 @@ class FreeTierPrimaryProxyAdapter(
 
     override suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult {
         if (!healthy) return AdapterCallResult.Unavailable("Primary free proxy unavailable")
+        if (isRateLimited()) return AdapterCallResult.QuotaExhausted("Primary free RPM cooldown active")
         if (remainingQuota <= 0) return AdapterCallResult.QuotaExhausted("Primary free daily quota exhausted")
         delay(120)
         remainingQuota -= 1
@@ -142,6 +169,7 @@ class FreeTierFallbackProxyAdapter(
 
     private var remainingQuota: Int = initialQuota
     private var healthy: Boolean = true
+    private var rateLimitedUntilEpochMs: Long = 0L
 
     override val models: List<AiModelDescriptor> = listOf(
         AiModelDescriptor(
@@ -159,17 +187,31 @@ class FreeTierFallbackProxyAdapter(
         ),
     )
 
-    override fun quotaStatus(): ProviderQuotaStatus = ProviderQuotaStatus(
-        providerId = providerId,
-        displayName = displayName,
-        tier = tier,
-        isAvailable = healthy && remainingQuota > 0,
-        remainingFreeRequests = remainingQuota,
-        dailyFreeLimit = dailyLimit,
-        retentionPolicy = retentionPolicy,
-        noteEn = "Fallback free quota ($remainingQuota/$dailyLimit remaining). Simulated in Phase 0.",
-        noteFa = "سهمیه رایگان پشتیبان ($remainingQuota از $dailyLimit باقی‌مانده). شبیه‌سازی در فاز ۰.",
-    )
+    override fun isRateLimited(nowEpochMs: Long): Boolean = rateLimitedUntilEpochMs > nowEpochMs
+
+    override fun setSimulatedRateLimitedUntil(epochMs: Long) {
+        rateLimitedUntilEpochMs = epochMs.coerceAtLeast(0L)
+    }
+
+    override fun quotaStatus(): ProviderQuotaStatus {
+        val rateLimited = isRateLimited()
+        return ProviderQuotaStatus(
+            providerId = providerId,
+            displayName = displayName,
+            tier = tier,
+            isAvailable = healthy && remainingQuota > 0 && !rateLimited,
+            remainingFreeRequests = remainingQuota,
+            dailyFreeLimit = dailyLimit,
+            retentionPolicy = retentionPolicy,
+            noteEn = "Fallback free quota ($remainingQuota/$dailyLimit remaining). Simulated in Phase 0.",
+            noteFa = "سهمیه رایگان پشتیبان ($remainingQuota از $dailyLimit باقی‌مانده). شبیه‌سازی در فاز ۰.",
+            ownershipKind = ProviderOwnershipKind.EXTERNAL_FREE_SUPPLEMENTARY,
+            rpmLimit = 20,
+            rpdLimit = dailyLimit,
+            rateLimitedUntilEpochMs = rateLimitedUntilEpochMs,
+            noMultiAccountBypass = true,
+        )
+    }
 
     override fun setSimulatedQuotaRemaining(remaining: Int) {
         remainingQuota = remaining.coerceAtLeast(0)
@@ -181,6 +223,7 @@ class FreeTierFallbackProxyAdapter(
 
     override suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult {
         if (!healthy) return AdapterCallResult.Unavailable("Fallback free proxy unavailable")
+        if (isRateLimited()) return AdapterCallResult.QuotaExhausted("Fallback free RPM cooldown active")
         if (remainingQuota <= 0) return AdapterCallResult.QuotaExhausted("Fallback free daily quota exhausted")
         delay(140)
         remainingQuota -= 1
@@ -189,6 +232,180 @@ class FreeTierFallbackProxyAdapter(
             outputFa = "[شبیه‌سازی لایه رایگان پشتیبان B • ${model.modelId}] ${request.persona.titleFa} با جایگزینی خودکار «${request.taskTitle}» را با هزینه ۰ دلار انجام داد.",
             inputTokens = 190,
             outputTokens = 250,
+            isSimulatedExecution = true,
+        )
+    }
+}
+
+/**
+ * Third eligible free-tier community inference pool (finite free daily quota, server-proxied).
+ */
+class FreeTierTertiaryCommunityAdapter(
+    initialQuota: Int = 30,
+    private val dailyLimit: Int = 30,
+) : AiProviderAdapter {
+    override val providerId: String = "server-proxy-free-tertiary"
+    override val displayName: String = "Server Proxy • Free Tier C (Community)"
+    override val tier: ProviderTier = ProviderTier.FREE_CLOUD
+    override val retentionPolicy = ProviderRetentionPolicy(
+        summaryEn = "Community free inference pool (limited RPM; server-proxied; open-weight hosted models)",
+        summaryFa = "استخر استنتاج رایگان C (سهمیه محدود روزانه؛ پروکسی از طریق سرور مالک)",
+        trainsOnInput = false,
+        allowsSensitiveDataByDefault = false,
+    )
+
+    private var remainingQuota: Int = initialQuota
+    private var healthy: Boolean = true
+    private var rateLimitedUntilEpochMs: Long = 0L
+
+    override val models: List<AiModelDescriptor> = listOf(
+        AiModelDescriptor(
+            modelId = "free-community/llama3-70b-fast",
+            providerId = providerId,
+            displayName = "Community Llama 3 70B Free",
+            tier = ProviderTier.FREE_CLOUD,
+            maxComplexity = TaskComplexity.COMPLEX_REASONING,
+            supportsCoding = true,
+            supportsMultilingualFaEn = true,
+            supportedModalities = setOf(AiModality.TEXT),
+            avgLatencyMs = 890,
+            costPer1kInputUsd = 0.0,
+            costPer1kOutputUsd = 0.0,
+        ),
+    )
+
+    override fun isRateLimited(nowEpochMs: Long): Boolean = rateLimitedUntilEpochMs > nowEpochMs
+
+    override fun setSimulatedRateLimitedUntil(epochMs: Long) {
+        rateLimitedUntilEpochMs = epochMs.coerceAtLeast(0L)
+    }
+
+    override fun quotaStatus(): ProviderQuotaStatus {
+        val rateLimited = isRateLimited()
+        return ProviderQuotaStatus(
+            providerId = providerId,
+            displayName = displayName,
+            tier = tier,
+            isAvailable = healthy && remainingQuota > 0 && !rateLimited,
+            remainingFreeRequests = remainingQuota,
+            dailyFreeLimit = dailyLimit,
+            retentionPolicy = retentionPolicy,
+            noteEn = "Community free tier ($remainingQuota/$dailyLimit remaining). Simulated in Phase 0.",
+            noteFa = "لایه رایگان سوم C ($remainingQuota از $dailyLimit باقی‌مانده). شبیه‌سازی در فاز ۰.",
+            ownershipKind = ProviderOwnershipKind.EXTERNAL_FREE_SUPPLEMENTARY,
+            rpmLimit = 30,
+            rpdLimit = dailyLimit,
+            rateLimitedUntilEpochMs = rateLimitedUntilEpochMs,
+            noMultiAccountBypass = true,
+        )
+    }
+
+    override fun setSimulatedQuotaRemaining(remaining: Int) {
+        remainingQuota = remaining.coerceAtLeast(0)
+    }
+
+    override fun setSimulatedHealthy(healthy: Boolean) {
+        this.healthy = healthy
+    }
+
+    override suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult {
+        if (!healthy) return AdapterCallResult.Unavailable("Tertiary community free proxy unavailable")
+        if (isRateLimited()) return AdapterCallResult.QuotaExhausted("Tertiary free RPM cooldown active")
+        if (remainingQuota <= 0) return AdapterCallResult.QuotaExhausted("Tertiary free daily quota exhausted")
+        delay(150)
+        remainingQuota -= 1
+        return AdapterCallResult.Success(
+            outputEn = "[Simulated Free-Tier C • ${model.modelId}] ${request.persona.titleEn} completed '${request.taskTitle}' via tertiary free pool ($0.00 API cost).",
+            outputFa = "[شبیه‌سازی لایه رایگان C • ${model.modelId}] ${request.persona.titleFa} «${request.taskTitle}» را با هزینه ۰ دلار انجام داد.",
+            inputTokens = 185,
+            outputTokens = 240,
+            isSimulatedExecution = true,
+        )
+    }
+}
+
+/**
+ * Fourth eligible free-tier router adapter (legitimate zero-cost endpoints, never auto-billing).
+ */
+class FreeTierQuaternaryEdgeAdapter(
+    initialQuota: Int = 35,
+    private val dailyLimit: Int = 35,
+) : AiProviderAdapter {
+    override val providerId: String = "server-proxy-free-quaternary"
+    override val displayName: String = "Server Proxy • Free Tier D (Open Edge)"
+    override val tier: ProviderTier = ProviderTier.FREE_CLOUD
+    override val retentionPolicy = ProviderRetentionPolicy(
+        summaryEn = "Zero-cost open router free pool (no auto credit card/trial; strictly capped daily)",
+        summaryFa = "لایه رایگان چهارم D (فقط مدل‌های رایگان بدون کارت/آزمایشی پولی)",
+        trainsOnInput = true,
+        allowsSensitiveDataByDefault = false,
+    )
+
+    private var remainingQuota: Int = initialQuota
+    private var healthy: Boolean = true
+    private var rateLimitedUntilEpochMs: Long = 0L
+
+    override val models: List<AiModelDescriptor> = listOf(
+        AiModelDescriptor(
+            modelId = "free-edge/mistral-nemo-free",
+            providerId = providerId,
+            displayName = "Edge Open Free Router",
+            tier = ProviderTier.FREE_CLOUD,
+            maxComplexity = TaskComplexity.STANDARD,
+            supportsCoding = true,
+            supportsMultilingualFaEn = true,
+            supportedModalities = setOf(AiModality.TEXT, AiModality.IMAGE),
+            avgLatencyMs = 960,
+            costPer1kInputUsd = 0.0,
+            costPer1kOutputUsd = 0.0,
+        ),
+    )
+
+    override fun isRateLimited(nowEpochMs: Long): Boolean = rateLimitedUntilEpochMs > nowEpochMs
+
+    override fun setSimulatedRateLimitedUntil(epochMs: Long) {
+        rateLimitedUntilEpochMs = epochMs.coerceAtLeast(0L)
+    }
+
+    override fun quotaStatus(): ProviderQuotaStatus {
+        val rateLimited = isRateLimited()
+        return ProviderQuotaStatus(
+            providerId = providerId,
+            displayName = displayName,
+            tier = tier,
+            isAvailable = healthy && remainingQuota > 0 && !rateLimited,
+            remainingFreeRequests = remainingQuota,
+            dailyFreeLimit = dailyLimit,
+            retentionPolicy = retentionPolicy,
+            noteEn = "Fourth free edge pool ($remainingQuota/$dailyLimit remaining). Simulated in Phase 0.",
+            noteFa = "لایه رایگان چهارم D ($remainingQuota از $dailyLimit باقی‌مانده). شبیه‌سازی در فاز ۰.",
+            ownershipKind = ProviderOwnershipKind.EXTERNAL_FREE_SUPPLEMENTARY,
+            rpmLimit = 20,
+            rpdLimit = dailyLimit,
+            rateLimitedUntilEpochMs = rateLimitedUntilEpochMs,
+            noMultiAccountBypass = true,
+        )
+    }
+
+    override fun setSimulatedQuotaRemaining(remaining: Int) {
+        remainingQuota = remaining.coerceAtLeast(0)
+    }
+
+    override fun setSimulatedHealthy(healthy: Boolean) {
+        this.healthy = healthy
+    }
+
+    override suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult {
+        if (!healthy) return AdapterCallResult.Unavailable("Quaternary free edge proxy unavailable")
+        if (isRateLimited()) return AdapterCallResult.QuotaExhausted("Quaternary free RPM cooldown active")
+        if (remainingQuota <= 0) return AdapterCallResult.QuotaExhausted("Quaternary free daily quota exhausted")
+        delay(155)
+        remainingQuota -= 1
+        return AdapterCallResult.Success(
+            outputEn = "[Simulated Free-Tier D • ${model.modelId}] ${request.persona.titleEn} completed '${request.taskTitle}' via quaternary free router ($0.00 API cost).",
+            outputFa = "[شبیه‌سازی لایه رایگان D • ${model.modelId}] ${request.persona.titleFa} «${request.taskTitle}» را با هزینه ۰ دلار انجام داد.",
+            inputTokens = 175,
+            outputTokens = 230,
             isSimulatedExecution = true,
         )
     }
@@ -211,6 +428,7 @@ class SelfHostedOpenWeightAdapter : AiProviderAdapter {
 
     private var healthy: Boolean = true
     private var remainingOps: Int = 100
+    private var rateLimitedUntilEpochMs: Long = 0L
 
     override val models: List<AiModelDescriptor> = listOf(
         AiModelDescriptor(
@@ -245,16 +463,27 @@ class SelfHostedOpenWeightAdapter : AiProviderAdapter {
         ),
     )
 
+    override fun isRateLimited(nowEpochMs: Long): Boolean = rateLimitedUntilEpochMs > nowEpochMs
+
+    override fun setSimulatedRateLimitedUntil(epochMs: Long) {
+        rateLimitedUntilEpochMs = epochMs.coerceAtLeast(0L)
+    }
+
     override fun quotaStatus(): ProviderQuotaStatus = ProviderQuotaStatus(
         providerId = providerId,
         displayName = displayName,
         tier = tier,
-        isAvailable = healthy && remainingOps > 0,
+        isAvailable = healthy && remainingOps > 0 && !isRateLimited(),
         remainingFreeRequests = remainingOps,
         dailyFreeLimit = 100,
         retentionPolicy = retentionPolicy,
         noteEn = "CPU-first VPS worker (future GPU optional). Never runs on mobile device. Simulated in Phase 0.",
         noteFa = "موتور متن‌باز روی سرور شخصی (CPU ابتدا، GPU در آینده). بدون اجرا روی گوشی. شبیه‌سازی فاز ۰.",
+        ownershipKind = ProviderOwnershipKind.SELF_HOSTED_OPEN_WEIGHT,
+        rpmLimit = 60,
+        rpdLimit = 100,
+        rateLimitedUntilEpochMs = rateLimitedUntilEpochMs,
+        noMultiAccountBypass = true,
     )
 
     override fun setSimulatedQuotaRemaining(remaining: Int) {
@@ -266,7 +495,7 @@ class SelfHostedOpenWeightAdapter : AiProviderAdapter {
     }
 
     override suspend fun invoke(model: AiModelDescriptor, request: TaskRoutingRequest): AdapterCallResult {
-        if (!healthy || remainingOps <= 0) {
+        if (!healthy || remainingOps <= 0 || isRateLimited()) {
             return AdapterCallResult.Unavailable("Self-hosted VPS worker offline or capacity reached")
         }
         delay(160)
@@ -284,6 +513,7 @@ class SelfHostedOpenWeightAdapter : AiProviderAdapter {
 /**
  * Paid cloud provider adapter.
  * Strictly blocked by OwnerSpendingPolicy ($0 automatic budget) unless owner explicitly approves.
+ * Exposes multiple paid tier options so owner can compare price vs technical advantages.
  */
 class PaidFrontierCloudAdapter : AiProviderAdapter {
     override val providerId: String = "server-proxy-paid-frontier"
@@ -312,6 +542,19 @@ class PaidFrontierCloudAdapter : AiProviderAdapter {
             costPer1kInputUsd = 0.005,
             costPer1kOutputUsd = 0.015,
         ),
+        AiModelDescriptor(
+            modelId = "paid-frontier/studio-ultra-v2",
+            providerId = providerId,
+            displayName = "Paid Studio Ultra (High Context/4K Multimodal)",
+            tier = ProviderTier.PAID_CLOUD,
+            maxComplexity = TaskComplexity.COMPLEX_REASONING,
+            supportsCoding = true,
+            supportsMultilingualFaEn = true,
+            supportedModalities = setOf(AiModality.TEXT, AiModality.IMAGE, AiModality.AUDIO, AiModality.VIDEO),
+            avgLatencyMs = 1150,
+            costPer1kInputUsd = 0.012,
+            costPer1kOutputUsd = 0.036,
+        ),
     )
 
     override fun quotaStatus(): ProviderQuotaStatus = ProviderQuotaStatus(
@@ -322,9 +565,13 @@ class PaidFrontierCloudAdapter : AiProviderAdapter {
         remainingFreeRequests = 0,
         dailyFreeLimit = 0,
         retentionPolicy = retentionPolicy,
-        noteEn = "Simulated Paid API ($0.005/$0.015 per 1k tokens). Blocked under $0.00 auto budget unless explicitly approved.",
-        noteFa = "مدل پولی شبیه‌سازی‌شده ($0.005/$0.015 به ازای هزار توکن). در بودجه خودکار ۰ دلار مسدود است مگر تایید شود.",
+        noteEn = "Simulated Paid API ($0.005-$0.036 per 1k tokens). Blocked under $0.00 auto budget unless explicitly approved.",
+        noteFa = "مدل پولی شبیه‌سازی‌شده ($0.005-$0.036 به ازای هزار توکن). در بودجه خودکار ۰ دلار مسدود است مگر تایید شود.",
         isSimulatedQuota = true,
+        ownershipKind = ProviderOwnershipKind.EXTERNAL_PAID_RESTRICTED,
+        rpmLimit = 120,
+        rpdLimit = 10_000,
+        noMultiAccountBypass = true,
     )
 
     override fun setSimulatedQuotaRemaining(remaining: Int) = Unit

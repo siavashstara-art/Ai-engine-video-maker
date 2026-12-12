@@ -41,6 +41,25 @@ enum class ProviderTier {
         get() = this == FREE_CLOUD || this == PAID_CLOUD
 }
 
+enum class ProviderOwnershipKind {
+    AFRINA_OWNED_ENGINE,
+    SELF_HOSTED_OPEN_WEIGHT,
+    EXTERNAL_FREE_SUPPLEMENTARY,
+    EXTERNAL_PAID_RESTRICTED,
+}
+
+enum class AfrinaCapabilityDomain(
+    val titleEn: String,
+    val titleFa: String,
+) {
+    TEXT_REASONING("Text & Reasoning", "متن و استدلال"),
+    CODING_DEVELOPMENT("Coding & Engineering", "کدنویسی و مهندسی"),
+    IMAGE_GENERATION("Image Generation", "تولید تصویر"),
+    VIDEO_LOCAL_COMPOSITION("Local Video Composition", "ترکیب ویدیوی محلی"),
+    VIDEO_CLOUD_GENERATIVE("Cloud Generative Video", "تولید ویدیوی ابری"),
+    VOICE_STT_TTS("Voice, STT & TTS", "صدا، تبدیل گفتار و متن"),
+}
+
 enum class AiModality {
     TEXT,
     IMAGE,
@@ -90,6 +109,18 @@ data class AiModelDescriptor(
     val requiresGpuWorker: Boolean = false,
 )
 
+data class PaidOptionComparison(
+    val providerId: String,
+    val modelId: String,
+    val displayName: String,
+    val estimatedCostUsd: Double,
+    val pricingUnitSummary: String,
+    val technicalAdvantagesEn: String,
+    val technicalAdvantagesFa: String,
+    val billingCommitmentWarningEn: String,
+    val billingCommitmentWarningFa: String,
+)
+
 data class ProviderQuotaStatus(
     val providerId: String,
     val displayName: String,
@@ -101,6 +132,15 @@ data class ProviderQuotaStatus(
     val noteEn: String,
     val noteFa: String,
     val isSimulatedQuota: Boolean = true,
+    val ownershipKind: ProviderOwnershipKind = when (tier) {
+        ProviderTier.LOCAL_OPEN_WEIGHT -> ProviderOwnershipKind.SELF_HOSTED_OPEN_WEIGHT
+        ProviderTier.FREE_CLOUD -> ProviderOwnershipKind.EXTERNAL_FREE_SUPPLEMENTARY
+        ProviderTier.PAID_CLOUD -> ProviderOwnershipKind.EXTERNAL_PAID_RESTRICTED
+    },
+    val rpmLimit: Int = 30,
+    val rpdLimit: Int = 500,
+    val rateLimitedUntilEpochMs: Long = 0L,
+    val noMultiAccountBypass: Boolean = true,
 )
 
 data class OwnerSpendingPolicy(
@@ -109,6 +149,7 @@ data class OwnerSpendingPolicy(
     val allowAutomaticPaidCalls: Boolean = false,
     val allowAutomaticCreditPurchase: Boolean = false,
     val allowAutomaticBillingActivation: Boolean = false,
+    val allowAutoTrialsOrSubscriptions: Boolean = false,
 )
 
 data class TaskRoutingRequest(
@@ -144,6 +185,7 @@ data class PaidInferenceProposal(
     val isSimulated: Boolean = true,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long = createdAtEpochMs,
+    val paidOptions: List<PaidOptionComparison> = emptyList(),
 )
 
 data class PaidApprovalGrant(
@@ -191,6 +233,7 @@ sealed interface AiRouteOutcome {
 
     data class PaidApprovalRequired(
         val proposal: PaidInferenceProposal,
+        val paidOptions: List<PaidOptionComparison> = proposal.paidOptions,
     ) : AiRouteOutcome
 
     data class PrivacyAuthorizationRequired(
